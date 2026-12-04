@@ -18,49 +18,115 @@ document.addEventListener('keydown', event => {
   }
 });
 
-// 02. Pedido por WhatsApp
+// 02. Carrito de compras y pedidos por WhatsApp
 const phone = '51908501309';
+// PRECIOS DE VENTA: editar aquí, en soles.
+const PRICES = { '90': 4, '250': 9, '500': 17 };
+const money = cents => `S/ ${(cents / 100).toFixed(2)}`;
+const unit = key => Math.round(PRICES[key] * 100);
+const cart = new Map();
+// Conserva el carrito en este navegador, sin enviar datos a un servidor.
+try {
+  const saved = JSON.parse(localStorage.getItem('ambar-cart-v7') || '[]');
+  for (const [key, count] of saved) {
+    if (Object.hasOwn(PRICES, key) && Number.isInteger(count) && count > 0 && count <= 999) cart.set(key, count);
+  }
+} catch (_) { /* El carrito sigue funcionando si el almacenamiento está bloqueado. */ }
 const form = document.querySelector('#pedido');
 const size = document.querySelector('#size');
 const qty = document.querySelector('#qty');
 const summary = document.querySelector('#order-summary');
 const toast = document.querySelector('.toast');
+const items = document.querySelector('#cart-items');
+const send = document.querySelector('#send-cart');
+const clear = document.querySelector('#clear-cart');
 let toastTimer;
-function updateSummary() {
-  const count = Number(qty.value);
-  summary.textContent = Number.isInteger(count) && count >= 1 && count <= 999
-    ? `${count} ${count === 1 ? 'frasco' : 'frascos'} · ${size.value} g c/u`
-    : 'Ingresa una cantidad entre 1 y 999.';
-}
 function notify(message) {
   toast.textContent = message;
   toast.hidden = false;
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => { toast.hidden = true; }, 3000);
 }
+function total() {
+  return [...cart].reduce((sum, [key, count]) => sum + unit(key) * count, 0);
+}
+function updateSummary() {
+  const count = Number(qty.value);
+  summary.textContent = Number.isInteger(count) && count >= 1 && count <= 999
+    ? `${money(unit(size.value))} por frasco · Subtotal: ${money(unit(size.value) * count)}`
+    : 'Ingresa una cantidad entre 1 y 999.';
+}
+function renderCart() {
+  const active = document.activeElement;
+  const focusKey = active?.closest('.cart-row')?.dataset.key;
+  const focusChange = active?.dataset.change;
+  items.replaceChildren();
+  for (const [key, count] of cart) {
+    const row = document.createElement('li');
+    row.className = 'cart-row';
+    row.dataset.key = key;
+    row.innerHTML = `<img class="basket-thumb" src="assets/envase.webp" alt="Envase referencial de ${key} g" width="88" height="110">
+      <div class="cart-product"><small class="basket-brand">ÁMBAR ANDINO</small><strong>Mermelada de aguaymanto · ${key} g</strong><small>${money(unit(key))} por unidad</small><button class="remove-item" type="button" data-remove aria-label="Eliminar presentación de ${key} g">Eliminar</button></div>
+      <div class="basket-quantity"><span>Cantidad</span><div class="cart-controls"><button type="button" data-change="-1" aria-label="Restar frasco de ${key} g">−</button><span>${count}</span><button type="button" data-change="1" aria-label="Sumar frasco de ${key} g">+</button></div></div>
+      <div class="basket-price"><span>Subtotal</span><strong class="cart-subtotal">${money(unit(key) * count)}</strong></div>`;
+    row.querySelectorAll('[data-change]').forEach(button => button.addEventListener('click', () => {
+      const next = Math.min(999, count + Number(button.dataset.change));
+      if (next <= 0) cart.delete(key); else cart.set(key, next);
+      renderCart();
+    }));
+    row.querySelector('[data-remove]').addEventListener('click', () => { cart.delete(key); renderCart(); });
+    items.append(row);
+  }
+  document.querySelector('#cart-empty').hidden = cart.size > 0;
+  document.querySelector('#cart-total').textContent = money(total());
+  send.disabled = clear.disabled = cart.size === 0;
+  const count = [...cart.values()].reduce((sum, n) => sum + n, 0);
+  document.querySelector('#basket-count').textContent = `(${count})`;
+  document.querySelector('#summary-count').textContent = `(${count})`;
+  document.querySelector('#basket-subtotal').textContent = money(total());
+  try { localStorage.setItem('ambar-cart-v7', JSON.stringify([...cart])); } catch (_) {}
+  if (focusKey && focusChange) {
+    const target = items.querySelector(`[data-key="${focusKey}"] [data-change="${focusChange}"]`);
+    (target || document.querySelector('#cart-title')).focus({ preventScroll: true });
+  }
+  const floating = document.querySelector('.floating-cart');
+  document.querySelector('#floating-count').textContent = count;
+  floating.setAttribute('aria-label',web `Ver carrito, ${count} frascos`);
+  floating.classList.toggle('has-items', count > 0);
+}
+function addProduct(key, count) {
+  if (!Object.hasOwn(PRICES, key) || !Number.isInteger(count) || count < 1 || count > 999) return;
+  const next = (cart.get(key) || 0) + count;
+  if (next > 999) { notify('Máximo 999 frascos por presentación.'); return; }
+  cart.set(key, next);
+  renderCart();
+  notify(`Agregado: ${count} frasco(s) de ${key} g.`);
+}
 size.addEventListener('change', updateSummary);
 qty.addEventListener('input', updateSummary);
-document.querySelectorAll('[data-step]').forEach(button => {
-  button.addEventListener('click', () => {
-    qty.value = Math.max(1, Math.min(999, (Math.trunc(Number(qty.value)) || 1) + Number(button.dataset.step)));
-    updateSummary();
-  });
-});
+document.querySelectorAll('[data-step]').forEach(button => button.addEventListener('click', () => {
+  qty.value = Math.max(1, Math.min(999, (Math.trunc(Number(qty.value)) || 1) + Number(button.dataset.step)));
+  updateSummary();
+}));
 document.querySelectorAll('[data-pick]').forEach(button => {
-  button.addEventListener('click', () => {
-    size.value = button.dataset.pick;
-    updateSummary();
-    document.querySelector('#contacto').scrollIntoView({ block: 'start' });
-    notify(`Presentación de ${size.value} g seleccionada.`);
-  });
+  const key = button.dataset.pick;
+  button.closest('.product').querySelector('[data-price]').textContent = money(unit(key));
+  button.addEventListener('click', () => { addProduct(key, 1); });
 });
+document.querySelector('#add-cart').addEventListener('click', () => {
+  if (qty.reportValidity()) addProduct(size.value, Number(qty.value));
+});
+clear.addEventListener('click', () => { cart.clear(); renderCart(); });
 form.addEventListener('submit', event => {
   event.preventDefault();
-  if (!form.reportValidity()) return;
-  const message = `Hola Erika, quisiera consultar por ${qty.value} frasco(s) de mermelada de aguaymanto de ${size.value} g. ¿Podrías indicarme el precio y la disponibilidad?`;
+  if (!cart.size) return;
+  const lines = [...cart].map(([key, count]) => `• ${count} x ${key} g | ${money(unit(key))} c/u | ${money(unit(key) * count)}`);
+  const message = ['Hola Erika, quisiera consultar este pedido de Ámbar Andino:', ...lines,
+    `Total de productos: ${money(total())}`, 'Por favor confirmar disponibilidad y costo de envío.'].join('\n');
   window.location.href = `https://wa.me/${phone}?text=${encodeURIComponent(message)}`;
 });
 updateSummary();
+renderCart();
 
 // 03. Fotografías: acepta JPEG y JPG sin modificar código
 for (const image of document.querySelectorAll('.portrait')) {
@@ -103,7 +169,7 @@ function onScroll() {
   topButton.hidden = y < 650;
   const current = sections.filter(section => section.getBoundingClientRect().top <= 150).pop();
   nav.querySelectorAll('a').forEach(link => {
-    const active = !!current && link.hash === `#${current.id}`;
+    const active = !!current && (link.hash === `#${current.id}` || (current.id === "contacto" && link.hash === "#pedido"));
     link.classList.toggle('active', active);
     if (active) link.setAttribute('aria-current', 'location');
     else link.removeAttribute('aria-current');
